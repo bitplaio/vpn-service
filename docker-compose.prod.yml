@@ -80,12 +80,50 @@ services:
       vaultwarden:
         condition: service_healthy
 
+  # Guest proxy — SOCKS5/HTTP, egress = server IP. Opt-in via compose profile:
+  #   docker compose --profile proxy up -d --no-deps proxy
+  # Credentials: scripts/proxy-access.sh (writes secrets/proxy-users; create it
+  # BEFORE the first `up`, otherwise Docker bind-mounts an empty directory).
+  # Isolated on its own network — cannot reach vpn-net (Vaultwarden, Unbound).
+  proxy:
+    image: ghcr.io/tarampampam/3proxy:2.5.0
+    container_name: proxy
+    profiles: ["proxy"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./proxy/3proxy.cfg:/etc/3proxy/3proxy.cfg:ro
+      - ./secrets/proxy-users:/etc/3proxy/users:ro
+    ports:
+      - "${PROXY_SOCKS_PORT:-1080}:1080/tcp"
+      - "${PROXY_HTTP_PORT:-3128}:3128/tcp"
+    networks:
+      - proxy-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/bin/portcheck", "--port-env", "PROXY_PORT"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 networks:
   vpn-net:
     driver: bridge
     ipam:
       config:
         - subnet: 10.2.0.0/24
+  # Guest proxy lives here, deliberately NOT on vpn-net.
+  proxy-net:
+    driver: bridge
 
 volumes:
   wireguard-config:

@@ -8,6 +8,7 @@
 | vaultwarden | vaultwarden/server | — (internal :80 only) | Password manager, integrated WebSocket |
 | cloudflared | cloudflare/cloudflared | — (outbound only) | Cloudflare Tunnel connector |
 | unbound | mvance/unbound | — (internal :53) | Recursive DNS for VPN peers |
+| proxy | tarampampam/3proxy 2.5.0 | 1080/tcp (SOCKS5), 3128/tcp (HTTP) — **on demand**, compose profile `proxy` | Guest proxy with login/password, egress = server IP |
 
 No public HTTP/HTTPS ports — Vaultwarden reached only through Cloudflare Tunnel,
 and since 2026-08-10 only from the VPN's egress IP (see WAF rule below).
@@ -38,6 +39,10 @@ Direct IP access blocked at UFW (80/tcp, 443/tcp closed).
 ## Docker Network
 
 - `vpn-net` (bridge, 10.2.0.0/24) — all services
+- `proxy-net` (bridge, Docker-assigned 172.x) — **only** the guest proxy. Docker's
+  bridge isolation means it cannot reach vpn-net, and its 3proxy ACL additionally
+  denies every private/link-local range, so Vaultwarden, Unbound, the WireGuard
+  subnet and the host are unreachable through it. See infrastructure.md → Guest proxy.
 - WireGuard needs `NET_ADMIN`, `SYS_MODULE`, `/lib/modules:ro`
 
 ## Volumes

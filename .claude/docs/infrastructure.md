@@ -100,11 +100,14 @@ docker exec wireguard wg syncconf wg0 /config/wg_confs/wg0.conf
 | 10.13.13.12 | `4KqnSK` | bitplay stage | `peer_bitplay_stage`, 2026-08-15 |
 | 10.13.13.13 | `Laoemj` | offers prod | `peer_offers_prod`, 2026-08-15 |
 | 10.13.13.14 | `EJVR0A` | ermin, Windows | `peer_ermin-windows`, 2026-08-16 |
+| 10.13.13.15 | `4CQv/x` | igor, QA | `peer_igor-qa`, added on the server 2026-09-16 |
+| 10.13.13.16 | `nC2rDs` | ermin, phone | `peer_ermin-phone`, 2026-11-03 |
 
-Ermin has two peers — `.3` (Mac, the heavy downloader, shaped to 100 Mbit) and
-`.14` (Windows). `peer-labels.conf` names them `ermin-mac` / `ermin-windows`.
+Ermin has three peers — `.3` (Mac, the heavy downloader, shaped to 100 Mbit),
+`.14` (Windows, idle since 2026-09-13) and `.16` (phone). `peer-labels.conf` names
+them `ermin-mac` / `ermin-windows` / `ermin-phone`.
 
-Next free IP is **10.13.13.15**. `.9` is free but was a revoked shared peer — reusing
+Next free IP is **10.13.13.17**. `.9` is free but was a revoked shared peer — reusing
 it makes telemetry and old logs ambiguous, so allocate upward instead.
 
 **This table drifts.** Peers .5–.13 were added on the server between 2026-08-13
@@ -260,6 +263,55 @@ Gotchas worth remembering:
 Privacy: peer public keys are never written, and endpoints are masked to /24 —
 enough to see a device roam between networks, not enough to be a location log.
 
+## Guest proxy — SOCKS5/HTTP for one-off third parties (2026-11-07)
+
+A stranger occasionally needs "an IP in this location" for a single session. They get
+`ip:port` + login/password, their traffic leaves with the server's public IP. Built so
+that handing it out costs us nothing we care about.
+
+**What it is:** `ghcr.io/tarampampam/3proxy:2.5.0` (scratch image, runs as uid 10001),
+our own `proxy/3proxy.cfg` mounted read-only, `cap_drop: ALL`, `read_only`,
+`no-new-privileges`, own bridge network `proxy-net`. Compose **profile `proxy`** — a plain
+`docker compose up -d` never starts it, `docker compose ps` without `--profile proxy`
+does not even list it.
+
+**Guardrails in `proxy/3proxy.cfg`** (3proxy ACL is first-match):
+- `deny` to every private/link-local/reserved range → no path to Vaultwarden (10.2.0.4),
+  Unbound, the WireGuard subnet, the host, or cloud metadata (169.254.169.254).
+- `deny` dst port 25 → no SMTP spam from our IP.
+- `auth strong` + `allow *` → only users listed in the credentials file.
+- `maxconn 64`, `bandlimin`/`bandlimout` 50 Mbit → a guest cannot starve the VPN peers.
+- Connection log to stdout (client IP, destination, bytes) — the audit trail if an abuse
+  report lands. json-file driver, 3 × 10 MB.
+
+**Why a custom config and not the image's env vars:** the entrypoint emits
+`allow <login>` *before* `EXTRA_CONFIG`, so with first-match ACLs any `deny` added via env
+is dead code. Mounting `/etc/3proxy/3proxy.cfg` makes the entrypoint skip generation.
+
+**Credentials** are not env vars and never in git: `secrets/proxy-users`
+(`login:CL:password`, owned by uid 10001, mode 400), managed by `scripts/proxy-access.sh`
+*on the server*:
+
+```bash
+scripts/proxy-access.sh create    # random guest-xxxxxx login + 28-char password
+docker compose --profile proxy up -d --no-deps proxy
+scripts/proxy-access.sh show      # ip:port, login, password — read it in YOUR terminal only
+# ... guest is done ...
+scripts/proxy-access.sh revoke    # stops+removes the container, archives the creds file
+```
+
+Create the credentials file **before** the first `up`: Docker bind-mounts a missing path
+as an empty directory and 3proxy then fails to start. Rotating = `revoke` then `create`.
+
+**Known residual risks — accepted for one-off use, so revoke promptly:**
+- The proxy's egress IP is also the WAF-allowlisted IP for `vault.halobolan.cc`. While the
+  proxy runs, a guest who *knows the hostname* gets past the "VPN-only" edge rule; they
+  still face the Bitwarden login and `/admin` stays behind CF Access OTP.
+- Proxy auth (SOCKS5 user/pass, HTTP Basic) travels in cleartext. Fine for a disposable
+  credential, not for anything reused.
+- Anything the guest does on the internet is attributed to 157.230.98.224 — DigitalOcean
+  abuse mail would come to us. The connection log is what we would answer it with.
+
 ## Firewall Rules (Host)
 
 After CF Tunnel migration — only two inbound ports. Actual `ufw status` as verified
@@ -271,6 +323,14 @@ on 2026-08-09:
 ```
 
 80/tcp and 443/tcp are deliberately **closed** — Vaultwarden is reached only through outbound CF Tunnel.
+
+**Docker-published ports bypass UFW.** Docker routes published ports through its own
+FORWARD/DOCKER chains, so a `ports:` entry in compose opens the port regardless of `ufw`
+(443/udp above is exactly that — the ufw rule documents it, it does not gate it). The
+guest proxy (`1080/tcp`, `3128/tcp`, profile `proxy`) is therefore reachable from the
+internet exactly while its container runs and closed the moment `proxy-access.sh revoke`
+removes it. No ufw rule is added for it on purpose: the container lifecycle *is* the
+firewall rule.
 
 ### SSH depends on WireGuard — read before touching either
 
