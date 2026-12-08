@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>cc.halobolan.split-proxy</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <!-- /usr/bin/python3 on purpose: the Homebrew one moves on every upgrade. -->
+        <string>/usr/bin/python3</string>
+        <string>__SCRIPT__</string>
+    </array>
+
+    <!-- Filled in by scripts/split-tunnel.sh install. The agent cannot read the
+         repo: it sits under ~/Documents, which macOS TCC hides from launchd. -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>SSH_HOST</key>
+        <string>__SSH_HOST__</string>
+        <key>SOCKS_PORT</key>
+        <string>__SOCKS_PORT__</string>
+        <key>PAC_PORT</key>
+        <string>__PAC_PORT__</string>
+        <key>DOMAINS_FILE</key>
+        <string>__DOMAINS_FILE__</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>StandardOutPath</key>
+    <string>__LOGDIR__/agent.out</string>
+    <key>StandardErrorPath</key>
+    <string>__LOGDIR__/agent.err</string>
+</dict>
+</plist>

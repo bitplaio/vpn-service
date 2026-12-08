@@ -263,6 +263,53 @@ Gotchas worth remembering:
 Privacy: peer public keys are never written, and endpoints are masked to /24 —
 enough to see a device roam between networks, not enough to be a location log.
 
+## Split tunneling on the Mac — client side only (2026-12-09)
+
+Some sites block the VPN's IP, but the VPN is still needed for SSH and for sites
+that allowlist the VPN's IP (dev servers skip basic auth, the vault WAF rule). The
+server stays as it is; the Mac decides what goes where:
+
+| Traffic | Path | Mechanism |
+|---------|------|-----------|
+| SSH to own servers, VPN subnets (DNS 10.2.0.100, peers) | WireGuard | `AllowedIPs` in the WireGuard app |
+| Listed domains (dev servers, the vault) | browser → PAC → SOCKS `127.0.0.1:1080` → `ssh -D vpn` | launchd agent `cc.halobolan.split-proxy` |
+| Everything else | direct | — |
+
+Domains are matched by name (a domain covers its subdomains), so Cloudflare IPs
+never appear anywhere. Listing all Cloudflare ranges was rejected because half the
+internet sits behind them, including the sites that block the VPN.
+
+```bash
+scripts/split-tunnel.sh allowedips     # → WireGuard app → Edit → replace AllowedIPs, reconnect
+scripts/split-tunnel.sh install        # agent + system "Automatic proxy configuration" on every hardware service
+scripts/split-tunnel.sh add dev.example.com     # list: ~/.config/vpn-split/domains.txt (NOT in the repo: it is public)
+scripts/split-tunnel.sh remove dev.example.com
+scripts/split-tunnel.sh status         # agent, PAC, routes, SOCKS egress == server IP, direct egress != server IP
+scripts/split-tunnel.sh uninstall      # restores the previous proxy settings; then AllowedIPs = 0.0.0.0/0, ::/0
+```
+
+- `allowedips` takes every `HostName` from `~/.ssh/config` (via `ssh -G`), resolves
+  names, drops what the VPN subnets already cover and non-global addresses. A new
+  server in `~/.ssh/config` means re-running it and pasting the line again.
+- The VPN server itself (`ssh vpn`) must stay in AllowedIPs: sshd only accepts
+  10.2.0.0/24, i.e. connections that came through the tunnel. Without it the SOCKS
+  leg cannot start. `status` checks this.
+- `DNS = 10.2.0.100` stays in the tunnel config: the WireGuard app sends all DNS to
+  it even in split mode, so 10.2.0.0/24 must be in AllowedIPs.
+- Listed domains fail loudly when the tunnel is down (proxy error, no silent direct
+  fallback that would show basic auth or a WAF 403). A dead PAC URL (agent not
+  running) is fail-open: browsers go direct.
+- Only proxy-aware apps follow the PAC: browsers, the Bitwarden desktop app and
+  extensions. `curl`, `bw` and other CLIs go direct; for them use
+  `--socks5-hostname 127.0.0.1:1080`.
+- `vpn-probe` (telemetry) uses plain curl, so in split mode its `vault` target
+  measures the direct path and gets the WAF's 403. Not flagged as lag (only code 0
+  is), but that sample no longer reflects what the browser experiences.
+- The agent's PAC endpoint answers only `Host: 127.0.0.1:1081`/`localhost:1081`, so a
+  page that DNS-rebinds to localhost cannot read the domain list.
+- Agent copy: `~/Library/Application Support/vpn-split/` (launchd may not exec from
+  `~/Documents`); logs: `~/Library/Logs/vpn-split/agent.err`.
+
 ## Guest proxy — SOCKS5/HTTP for one-off third parties (2026-11-07)
 
 A stranger occasionally needs "an IP in this location" for a single session. They get

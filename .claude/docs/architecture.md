@@ -101,6 +101,10 @@ Consequences to keep in mind:
 1. **VPN clients** → UDP 443 → WireGuard → tunnel out via DNS=unbound
 2. **Browser/extension** → `vault.halobolan.cc` → CF Edge → tunnel → vaultwarden:80
 3. **Admin login** → adds CF Access OTP layer on top of vaultwarden ADMIN_TOKEN
+4. **Mac in split-tunnel mode** (client side only, see infrastructure.md): WireGuard
+   carries only the VPN subnets + SSH hosts; listed domains go browser → PAC →
+   `ssh -D` SOCKS → sshd on the host → out from 157.230.98.224, so the vault WAF rule
+   and dev servers' IP allowlists still match. Everything else leaves via the home ISP.
 
 ## Key Files
 
@@ -111,3 +115,5 @@ Consequences to keep in mind:
 | `.env` | Secrets: ADMIN_TOKEN, CLOUDFLARE_TUNNEL_TOKEN, WireGuard env |
 | `.env.example` | Template (sanitized) |
 | `unbound/unbound.conf` | DNS recursor config |
+| `scripts/split-tunnel.sh` | Mac split tunneling: AllowedIPs line, domain list, install/status |
+| `scripts/split-proxy.py` | Mac launchd agent: `ssh -D` SOCKS + PAC from the domain list |
